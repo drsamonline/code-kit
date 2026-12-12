@@ -650,6 +650,175 @@
     return out;
   };
 
+
+  /* ---------- diffs ---------- */
+  /* A side-by-side view for the consumers that show code: what changed, line by
+     line, with the two sides aligned so the eye can follow one change across.
+     
+     The alignment is an LCS over lines, which is the same edit script `git diff`
+     computes for a single file. It is capped (MAX_DIFF_LINES) because the table is
+     O(n*m): past the cap the two sides are trimmed to their common prefix and
+     suffix and the middle is reported as replaced, which is honest about what it
+     did rather than quietly taking a minute. */
+  var Diff = {};
+  Code.diff = Diff;
+
+  var MAX_DIFF_LINES = 2000;
+
+  function splitLines(src) {
+    var text = String(src == null ? "" : src).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    if (text === "") return [];
+    var lines = text.split("\n");
+    if (lines.length && lines[lines.length - 1] === "") lines.pop(); /* trailing newline */
+    return lines;
+  }
+
+  /* LCS lengths, then the edit script walked back out of them. */
+  function editScript(a, b) {
+    var n = a.length, m = b.length, i, j;
+    if (n * m > MAX_DIFF_LINES * MAX_DIFF_LINES) return coarseScript(a, b);
+    var table = [];
+    for (i = 0; i <= n; i++) { table.push(new Array(m + 1).fill(0)); }
+    for (i = n - 1; i >= 0; i--) {
+      for (j = m - 1; j >= 0; j--) {
+        table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+      }
+    }
+    var ops = [];
+    i = 0; j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) { ops.push({ type: "same", a: i, b: j }); i++; j++; }
+      else if (table[i + 1][j] >= table[i][j + 1]) { ops.push({ type: "del", a: i }); i++; }
+      else { ops.push({ type: "ins", b: j }); j++; }
+    }
+    while (i < n) { ops.push({ type: "del", a: i }); i++; }
+    while (j < m) { ops.push({ type: "ins", b: j }); j++; }
+    return ops;
+  }
+
+  function coarseScript(a, b) {
+    var head = 0;
+    while (head < a.length && head < b.length && a[head] === b[head]) head++;
+    var tail = 0;
+    while (tail < a.length - head && tail < b.length - head &&
+           a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+    var ops = [];
+    for (var i = 0; i < head; i++) ops.push({ type: "same", a: i, b: i });
+    for (var x = head; x < a.length - tail; x++) ops.push({ type: "del", a: x });
+    for (var y = head; y < b.length - tail; y++) ops.push({ type: "ins", b: y });
+    for (var k = 0; k < tail; k++) {
+      ops.push({ type: "same", a: a.length - tail + k, b: b.length - tail + k });
+    }
+    return ops;
+  }
+
+  /* Rows for a side-by-side table: a changed line puts its old and new halves on
+     the same row, so the two columns stay aligned. */
+  function rows(ops, a, b) {
+    var out = [];
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i];
+      if (op.type === "same") {
+        out.push({ type: "same", left: { number: op.a + 1, text: a[op.a] }, right: { number: op.b + 1, text: b[op.b] } });
+      } else if (op.type === "del") {
+        var paired = ops[i + 1] && ops[i + 1].type === "ins";
+        out.push({
+          type: "change",
+          left: { number: op.a + 1, text: a[op.a] },
+          right: paired ? { number: ops[i + 1].b + 1, text: b[ops[i + 1].b] } : null
+        });
+        if (paired) i++;
+      } else {
+        out.push({ type: "change", left: null, right: { number: op.b + 1, text: b[op.b] } });
+      }
+    }
+    return out;
+  }
+
+  Diff.lines = function (before, after) {
+    var a = splitLines(before), b = splitLines(after);
+    var ops = editScript(a, b);
+    var same = 0, added = 0, removed = 0;
+    ops.forEach(function (op) {
+      if (op.type === "same") same++;
+      else if (op.type === "del") removed++;
+      else added++;
+    });
+    return { rows: rows(ops, a, b), stats: { same: same, added: added, removed: removed }, a: a, b: b };
+  };
+
+  Diff.text = function (before, after) {
+    var d = Diff.lines(before, after);
+    return d.rows.map(function (row) {
+      if (row.type === "same") return "  " + row.right.text;
+      if (row.left && row.right) return "- " + row.left.text + "\n+ " + row.right.text;
+      if (row.left) return "- " + row.left.text;
+      return "+ " + row.right.text;
+    }).join("\n");
+  };
+
+  /* Unified diff with @@ hunks, the shape a patch reader expects. */
+  Diff.unified = function (before, after, opts) {
+    var o = opts || {};
+    var context = o.context == null ? 3 : o.context;
+    var d = Diff.lines(before, after);
+    var out = [];
+    var index = 0;
+    while (index < d.rows.length) {
+      if (d.rows[index].type === "same") { index++; continue; }
+      var start = Math.max(0, index - context);
+      var end = index;
+      while (end < d.rows.length) {
+        if (d.rows[end].type !== "same") { end++; continue; }
+        var run = 0;
+        while (end + run < d.rows.length && d.rows[end + run].type === "same") run++;
+        if (run > context * 2) break;
+        end += run;
+      }
+      var slice = d.rows.slice(start, Math.min(d.rows.length, end + context));
+      var aStart = (slice.find(function (r) { return r.left; }) || { left: { number: 1 } }).left.number;
+      var bStart = (slice.find(function (r) { return r.right; }) || { right: { number: 1 } }).right.number;
+      var aCount = slice.filter(function (r) { return r.left; }).length;
+      var bCount = slice.filter(function (r) { return r.right; }).length;
+      out.push("@@ -" + aStart + "," + aCount + " +" + bStart + "," + bCount + " @@");
+      slice.forEach(function (row) {
+        if (row.type === "same") out.push(" " + row.right.text);
+        else {
+          if (row.left) out.push("-" + row.left.text);
+          if (row.right) out.push("+" + row.right.text);
+        }
+      });
+      index = Math.max(end, index + 1);
+    }
+    return out.join("\n");
+  };
+
+  /* The side-by-side markup. Every line is escaped: a diff of an HTML file must not
+     render the HTML it is showing. */
+  Diff.html = function (before, after, opts) {
+    var o = opts || {};
+    var d = Diff.lines(before, after);
+    var cell = function (side, mark) {
+      if (!side) return '<td class="diff-num"></td><td class="diff-code diff-empty"></td>';
+      return '<td class="diff-num">' + side.number + "</td>" +
+        '<td class="diff-code diff-' + mark + '"><span class="diff-mark">' + (mark === "same" ? " " : mark === "del" ? "-" : "+") +
+        "</span>" + Code.escape(side.text) + "</td>";
+    };
+    var body = d.rows.map(function (row) {
+      var cls = row.type === "same" ? "diff-row" : "diff-row diff-changed";
+      var leftMark = row.left && row.type !== "same" ? "del" : "same";
+      var rightMark = row.right && row.type !== "same" ? "ins" : "same";
+      return '<tr class="' + cls + '">' + cell(row.left, leftMark) + cell(row.right, rightMark) + "</tr>";
+    }).join("");
+    var head = o.headers === false ? "" :
+      "<thead><tr><th>" + Code.escape(o.beforeLabel || "before") + "</th><th></th>" +
+      "<th>" + Code.escape(o.afterLabel || "after") + "</th><th></th></tr></thead>";
+    var summary = o.summary === false ? "" :
+      '<caption class="diff-summary">+' + d.stats.added + " -" + d.stats.removed +
+      " (" + d.stats.same + " unchanged)</caption>";
+    return '<table class="diff">' + summary + head + "<tbody>" + body + "</tbody></table>";
+  };
+
   /* ---------- snippets ---------- */
   /* A code block that can be copied: the markup is a string, the clipboard call
      is the only part that needs a DOM. */

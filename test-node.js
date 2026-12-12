@@ -295,5 +295,46 @@ ok("snippet code carries the language class", snip.indexOf('class="language-bash
 ok("snippet mount is null without a DOM", Code.snippet.mount(null, "x") === null);
 ok("copy is false without a clipboard", Code.snippet.copy("x") === false);
 
+
+/* ---------- diffs ---------- */
+const d1 = Code.diff.lines("a\nb\nc", "a\nB\nc");
+ok("a changed line is one removal and one addition", d1.stats.removed === 1 && d1.stats.added === 1);
+ok("the unchanged lines are counted", d1.stats.same === 2);
+ok("a change puts both halves on one row", d1.rows[1].left.text === "b" && d1.rows[1].right.text === "B");
+ok("the line numbers are 1-based", d1.rows[1].left.number === 2 && d1.rows[1].right.number === 2);
+ok("identical input has no changes", Code.diff.lines("x\ny", "x\ny").stats.added === 0);
+ok("an added line has no left half", Code.diff.lines("a", "a\nb").rows[1].left === null);
+ok("a removed line has no right half", Code.diff.lines("a\nb", "a").rows[1].right === null);
+ok("CRLF and LF are the same document", Code.diff.lines("a\r\nb", "a\nb").stats.added === 0);
+ok("an empty before is all additions", Code.diff.lines("", "a\nb").stats.added === 2);
+ok("a trailing newline is not a line", Code.diff.lines("a\n", "a").rows.length === 1);
+
+const dt = Code.diff.text("a\nb\nc", "a\nB\nc");
+ok("the text form marks the old line -", dt.indexOf("- b") !== -1);
+ok("and the new one +", dt.indexOf("+ B") !== -1);
+ok("and leaves unchanged lines alone", dt.indexOf("  a") !== -1);
+
+const du = Code.diff.unified("a\nb\nc\nd\ne", "a\nB\nc\nd\ne");
+ok("the unified form has a hunk header", /^@@ -\d+,\d+ \+\d+,\d+ @@/m.test(du));
+ok("the hunk covers the context", du.indexOf(" e") !== -1);
+ok("context can be narrowed", Code.diff.unified("a\nb\nc\nd\ne", "a\nB\nc\nd\ne", { context: 0 }).indexOf(" e") === -1);
+
+const dh = Code.diff.html("<b>x</b>", "<b>y</b>");
+ok("the html form is a table", dh.indexOf('<table class="diff">') === 0);
+ok("it escapes the code it shows", dh.indexOf("&lt;b&gt;x&lt;/b&gt;") > 0 && dh.indexOf("<b>x</b>") === -1);
+ok("it reports a summary", dh.indexOf("+1 -1") > 0);
+ok("headers can be turned off", Code.diff.html("a", "b", { headers: false }).indexOf("<thead>") === -1);
+ok("the summary can be turned off", Code.diff.html("a", "b", { summary: false }).indexOf("<caption") === -1);
+ok("labels are escaped", Code.diff.html("a", "b", { beforeLabel: "<x>" }).indexOf("&lt;x&gt;") > 0);
+
+/* past the cap the script is coarse, but it still keeps the common head and tail */
+const bigA = [];
+for (let i = 0; i < 2500; i++) bigA.push("line " + i);
+const bigB = bigA.slice();
+bigB[1200] = "changed";
+const big = Code.diff.lines(bigA.join("\n"), bigB.join("\n"));
+ok("a document past the cap still diffs", big.stats.removed === 1 && big.stats.added === 1);
+ok("and keeps the unchanged lines around it", big.stats.same >= 2400);
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

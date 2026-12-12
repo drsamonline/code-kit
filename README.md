@@ -28,6 +28,11 @@ Code.qr.ascii("hello");                       // ## / two spaces, for a terminal
 
 Code.highlight("const a = 1;", "js");         // HTML with token spans
 Code.snippet.html("npm i motion-kit", "bash");// a copyable block
+
+Code.diff.lines(a, b);        // aligned rows + { same, added, removed }
+Code.diff.text(a, b);         // - old / + new, unchanged lines as they are
+Code.diff.unified(a, b);      // @@ hunks, for a patch reader
+Code.diff.html(a, b);         // the side-by-side table
 ```
 
 ## What it does
