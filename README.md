@@ -2,7 +2,7 @@
 
 <!-- visual:start -->
 <p align="center">
-  <img src="assets/readme/card.svg" alt="code-kit — QR encoding (versions 1-40, L/M/Q/H, all eight masks), a small syntax highlighter and copyable snippet blocks — one zero-dependency file." width="100%">
+  <img src="assets/readme/card.svg" alt="code-kit: QR encoding (versions 1-40, L/M/Q/H, all eight masks), a small syntax highlighter and copyable snippet blocks - one zero-dependency file." width="100%">
 </p>
 <!-- visual:end -->
 
