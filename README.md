@@ -53,7 +53,7 @@ Code.diff.html(a, b);         // the side-by-side table
 
 ```
 node test-node.js
-95 passed, 0 failed
+119 passed, 0 failed
 ```
 
 The shipped tests verify the encoder by **reading its own symbols back**, with a QR reader
